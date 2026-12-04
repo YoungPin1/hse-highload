@@ -1,0 +1,1786 @@
+openapi: 3.0.3
+info:
+  title: assistant-api
+  version: 1.0.0
+  description: Пользовательский интерфейс ассистента. Владелец объекта и права проверяются при каждом чтении и изменении.
+    Повтор с тем же ключом и другим телом возвращает 409. Ответ на изменение означает, что сервис сохранил результат
+    операции.
+security:
+- userToken: []
+paths:
+  /api/v1/agents/{id}/run:
+    post:
+      operationId: runAgent
+      x-scenarios:
+      - S1
+      - S2
+      - S5
+      summary: Запустить один ход агента
+      description: В режиме async клиент получает HTTP 202 и идентификатор запуска input_id, по которому читает
+        статус. В режиме sse получает HTTP 200 и события одного хода в текущем соединении. В обоих режимах клиент
+        сохраняет input.id и Idempotency-Key. Повтор того же тела и режима возвращает тот же запуск. Замена тела,
+        агента или режима под тем же ключом даёт 409. После обрыва в S2 клиент читает события сессии из accepted и ищет своё input.id в поле input_id. В S5 исполнитель проверки действует от имени тестового пользователя своей
+        организации. Из служебных учётных данных API получает ID прогона и тестового пользователя. Исполнитель
+        отправляет is_test=true, session_id и версию агента, закреплённую в прогоне. API проверяет права пользователя
+        на агента и совпадение версии со снимком в прогоне. Чужая сессия даёт 404, несовпадение версии — 409.
+        Для каждого примера у исполнителя отдельная сессия. До accepted повтор сохраняет session_id, input.id
+        и ключ. После accepted обрыв или событие error завершает пример с технической ошибкой.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Агент, которому адресован запрос.
+        schema:
+          type: string
+          format: uuid
+      - name: response_mode
+        in: query
+        required: true
+        description: async для фоновой задачи, sse для чата и прогона примера.
+        schema:
+          type: string
+          enum:
+          - async
+          - sse
+      - name: is_test
+        in: query
+        required: false
+        description: Отметить сессию как тестовую. Такие диалоги исключены из пользовательского списка.
+        schema:
+          type: boolean
+          default: false
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Ключ в пределах организации, пользователя и операции. Клиент сохраняет его при повторе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunRequest'
+      responses:
+        '200':
+          description: Поток ответа.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Поток SSE в UTF-8. Учебный формат событий одного хода. Поле event содержит тип события, data — JSON по схеме ChatEvent.
+                  После accepted клиент собирает текст из delta до done. Событие error или обрыв до done означает,
+                  что полного ответа нет.
+              x-event-data-schema:
+                $ref: '#/components/schemas/ChatEvent'
+        '202':
+          description: Запуск принят в режиме async.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - type
+                - session_id
+                - input_id
+                - session_created
+                - stream_url
+                properties:
+                  type:
+                    type: string
+                    enum:
+                    - async
+                  session_id:
+                    type: string
+                    format: uuid
+                  input_id:
+                    type: string
+                    format: uuid
+                    description: Равен input.id. Клиент передаёт его в taskId при чтении задачи.
+                  session_created:
+                    type: boolean
+                  stream_url:
+                    type: string
+                    description: Адрес потока событий сессии. В S1 клиент читает статус через getTask.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+  /tasks:
+    get:
+      operationId: getTask
+      x-scenarios:
+      - S1
+      - S3
+      - S4
+      summary: Проверить состояние работы
+      description: Укажите ровно один из taskId и automationId. По taskId сервис показывает принятую задачу или
+        обработку документа, в том числе причину ошибки. По automationId владелец видит страницу запусков правила
+        в порядке от новых к старым. Для обеих форм сервер проверяет права при чтении. Два фильтра одновременно
+        или их отсутствие дают 400.
+      parameters:
+      - name: taskId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: automationId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Непрозрачный курсор из предыдущей страницы.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 50
+      responses:
+        '200':
+          description: Задача по номеру или запуски правила.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/Task'
+                - type: object
+                  additionalProperties: false
+                  required:
+                  - runs
+                  properties:
+                    runs:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Task'
+                    nextCursor:
+                      type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/sessions/{session_id}/inputs/{input_id}/cancel:
+    post:
+      operationId: cancelSessionInput
+      x-scenarios: [S1, S4]
+      summary: Отменить выполнение задачи
+      description: Клиент передаёт session_id и input_id. Тела запроса нет. Сервер публикует отмену с причиной user_cancelled
+        и возвращает 202 после подтверждения брокера. Повтор той же пары ID не создаёт вторую отмену.
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: input_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '202':
+          content:
+            application/json:
+              schema: {type: object}
+          description: Брокер подтвердил отмену.
+        '404':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Объект отсутствует или недоступен вызывающему.
+        '503':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Брокер не подтвердил отмену.
+        default:
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Ошибка обработки запроса.
+  /api/v1/sessions/{session_id}/hitl/{request_id}/resolve:
+    post:
+      operationId: resolveHITL
+      x-scenarios: [S1, S4]
+      summary: Ответить на запрос подтверждения действия
+      description: Владелец сессии передаёт request_id ожидающего подтверждения и одно решение. Интерфейс задания предлагает
+        approve или reject. В этом проекте постоянное разрешение выключено, поэтому при approve_always сервер возвращает 422. Решение по одному request_id принимается один раз.
+        Повтор после принятия даёт 409. При неизвестном исходе пользователь проверяет состояние задачи через getTask.
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: request_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResolveHITLRequest'}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResolveHITLResponse'}
+          description: Решение принято.
+        '404':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Объект отсутствует или недоступен вызывающему.
+        '409':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Запрос подтверждения уже разрешён.
+        '422':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Недопустимое значение decision.
+        default:
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Ошибка обработки запроса.
+  /api/v1/sessions/{session_id}/events:
+    get:
+      operationId: listSessionEvents
+      x-scenarios: [S2]
+      summary: Прочитать историю диалога
+      description: В S2 клиент запрашивает limit=50, offset=0, order=desc, scope=user. Учебная история хранит обращение
+        пользователя и одно терминальное событие ответа. Фрагменты потока и шаги агента в эту выборку не входят. Клиент
+        разворачивает страницу по cursor для показа. Для более ранних событий увеличивает offset на число прочитанных,
+        убирает повторы по id. После обрыва SSE клиент ищет свой input_id в событиях сессии. Наличие user_input подтверждает
+        приём, терминальное событие содержит итог. Без терминального события ответ ещё ожидается.
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: limit
+        in: query
+        required: false
+        schema: {type: integer, minimum: 1}
+        description: Число событий на странице. Без этого параметра обработчик использует 10000. В чате клиент явно передаёт 50.
+      - name: offset
+        in: query
+        required: false
+        schema: {type: integer, minimum: 0, default: 0}
+        description: Число событий, которые нужно пропустить в заданном порядке.
+      - name: order
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [desc, asc]
+          default: desc
+        description: Сортировка по позиции события, cursor.
+      - name: trace_id
+        in: query
+        required: false
+        schema: {type: string}
+      - name: query
+        in: query
+        required: false
+        schema: {type: string}
+      - name: event_type
+        in: query
+        required: false
+        schema: {$ref: '#/components/schemas/EventType'}
+      - name: scope
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [user, project]
+          default: user
+        description: user разрешает читать свою сессию. project требует права читать сессии проекта. Другой проект всегда
+          даёт 404.
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EventsListResponse'}
+          description: История сессии.
+        '404':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Объект отсутствует или недоступен вызывающему.
+        default:
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionAPIError'}
+          description: Ошибка обработки запроса.
+  /bases/{baseId}:
+    put:
+      operationId: putBase
+      x-scenarios:
+      - S3
+      summary: Создать базу или изменить её настройки
+      description: PUT задаёт конечное состояние базы. Повтор с теми же полями сохраняет те же имя и права.
+      parameters:
+      - name: baseId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - name
+              - readerGroups
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                readerGroups:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: База готова.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - baseId
+                properties:
+                  baseId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /bases/{baseId}/documents/{documentId}/versions/{versionId}:
+    put:
+      operationId: putDocument
+      x-scenarios:
+      - S3
+      summary: Загрузить версию документа
+      description: До 10 MiB и 100 страниц, в том числе сканы. Сначала сервис сохраняет байты с контрольной суммой,
+        затем регистрирует версию и задание индексирования. Тот же versionId и та же сумма возвращают прежний taskId.
+        При другом содержимом сервер возвращает 409. До публикации версии поиск использует предыдущую.
+      parameters:
+      - name: baseId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: versionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: X-Content-SHA256
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        description: Контрольная сумма переданных байтов в нижнем регистре.
+      - name: batchId
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Идентификатор первичной загрузки. Один на все документы пакета.
+          format: uuid
+      - name: batchSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10000
+        description: Обязательно вместе с batchId. Число уникальных версий в пакете.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '202':
+          description: Версия принята. Состояние обработки доступно через getTask.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - taskId
+                properties:
+                  taskId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /bases/{baseId}/documents/{documentId}:
+    delete:
+      operationId: deleteDocument
+      x-scenarios:
+      - S3
+      summary: Удалить документ из базы
+      description: До ответа сервис ставит метку удаления; новый поиск учитывает её сразу. Физическое удаление выполняет
+        фоновый обработчик. Повтор возвращает тот же taskId в пределах хранения метки.
+      parameters:
+      - name: baseId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '202':
+          description: Документ скрыт. В ответе идентификатор очистки.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - taskId
+                properties:
+                  taskId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /automations/{automationId}:
+    put:
+      operationId: putAutomation
+      x-scenarios:
+      - S4
+      summary: Сохранить правило запуска
+      description: Автор задаёт расписание либо тип события. enabled=false отключает новые запуски. Правило с тем
+        же содержимым получает ту же версию.
+      parameters:
+      - name: automationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Automation'
+      responses:
+        '200':
+          description: Правило сохранено.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - automationId
+                properties:
+                  automationId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /automations/{automationId}/events:
+    post:
+      operationId: submitEvent
+      x-scenarios:
+      - S4
+      summary: Запустить задачу по событию
+      description: Ключ события уникален внутри организации и правила. Дубликат получает тот же taskId. Отключённое
+        правило возвращает 409.
+      parameters:
+      - name: automationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Ключ в пределах организации, пользователя и операции. Клиент сохраняет его при повторе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - eventType
+              - occurredAt
+              - context
+              properties:
+                eventType:
+                  type: string
+                occurredAt:
+                  type: string
+                  format: date-time
+                context:
+                  type: string
+                  description: Разрешённые политикой данные события.
+      responses:
+        '202':
+          description: Запуск зарегистрирован.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - taskId
+                properties:
+                  taskId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /agents/{agentId}:
+    put:
+      operationId: putAgent
+      x-scenarios:
+      - S5
+      summary: Сохранить конфигурацию агента
+      description: Повтор идентичной конфигурации оставляет активной ту же версию. Изменения действуют для новых
+        запусков. Пользователь может редактировать только разрешённые ему настройки; политику и квоты меняет администратор.
+      parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentConfig'
+      responses:
+        '200':
+          description: Сохранённая версия.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - agentVersionId
+                properties:
+                  agentVersionId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /evaluations:
+    post:
+      operationId: startEvaluation
+      x-scenarios:
+      - S5
+      summary: Запустить проверку версии агента
+      description: Запуск получает неизменяемый набор примеров. Каждому ответу соответствует одна оценка судьи.
+        Повтор с тем же ключом возвращает прежний evaluationId.
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Ключ в пределах организации, пользователя и операции. Клиент сохраняет его при повторе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - agentVersionId
+              - judgeModel
+              - examples
+              properties:
+                agentVersionId:
+                  type: string
+                  format: uuid
+                judgeModel:
+                  type: string
+                examples:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Example'
+                  minItems: 1
+                  maxItems: 1000
+      responses:
+        '202':
+          description: Прогон зарегистрирован.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - evaluationId
+                properties:
+                  evaluationId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /evaluations/{evaluationId}:
+    get:
+      operationId: getEvaluation
+      x-scenarios:
+      - S5
+      summary: Прочитать результаты, сравнить версии или выгрузить CSV
+      description: По умолчанию возвращает страницу JSON. format=csv выгружает все доступные результаты запрошенного
+        прогона; сравнение двух прогонов доступно в JSON.
+      parameters:
+      - name: evaluationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Непрозрачный курсор из предыдущей страницы.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 50
+      - name: compareWith
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Второй прогон с тем же набором примеров.
+          format: uuid
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - json
+          - csv
+      responses:
+        '200':
+          description: Итог прогона. passRate считается по завершённому набору; при compareWith возвращается и доля
+            второго прогона.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evaluation'
+            text/csv:
+              schema:
+                type: string
+                description: UTF-8, колонки exampleId,prompt,reference,answer,passed,reason. Одна строка на пример. При технической ошибке passed пуст, reason содержит причину.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /files/{fileId}:
+    put:
+      operationId: putFile
+      x-scenarios:
+      - S1
+      - S4
+      summary: Загрузить файл задачи
+      description: Идентификатор принадлежит одной организации. Повтор с той же контрольной суммой возвращает тот
+        же fileId; при другом содержимом сервис возвращает 409.
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: X-Content-SHA256
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        description: Контрольная сумма переданных байтов в нижнем регистре.
+      - name: retention
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - temporary
+          - personal
+          - shared
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Файл сохранён.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - fileId
+                properties:
+                  fileId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: getFile
+      x-scenarios:
+      - S1
+      - S4
+      summary: Скачать файл результата
+      description: При каждом чтении сервис проверяет права на файл. Ответ содержит сохранённые байты.
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Содержимое файла.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteFile
+      x-scenarios:
+      - S1
+      - S4
+      summary: Удалить личный или общий файл
+      description: Владелец файла подтверждает удаление. Перед ответом сервис скрывает файл из чтения и ставит метку
+        физической очистки. Повтор владельца для того же fileId возвращает 204. Клиент без прав получает 404, в
+        том числе после удаления.
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Файл скрыт из пользовательского доступа.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен пользователя или разрешённой интеграции. Организация, пользователь и права берутся из проверенных
+        claims.
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - requestId
+      properties:
+        code:
+          type: string
+          description: Машинно-читаемая причина. forbidden_by_policy и quota_exceeded обозначают штатный отказ.
+            safety_unavailable, internal_error и deadline_exceeded обозначают технический сбой.
+        message:
+          type: string
+        requestId:
+          type: string
+          format: uuid
+    Source:
+      type: object
+      additionalProperties: false
+      required:
+      - label
+      - locator
+      properties:
+        label:
+          type: string
+        locator:
+          type: string
+          description: Ссылка на доступную версию документа или публичный URL.
+    RunRequest:
+      type: object
+      required:
+      - input
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: ID диалога; в S5 отдельный для каждой пары «прогон, пример».
+        agent_version_id:
+          type: string
+          format: uuid
+          description: Учебный параметр S5. Обязателен для обращения исполнителя проверки. API сверяет версию со
+            снимком из авторизованного прогона.
+        input:
+          type: object
+          required:
+          - id
+          - command
+          properties:
+            id:
+              type: string
+              format: uuid
+            command:
+              type: object
+              required:
+              - type
+              - contents
+              properties:
+                type:
+                  type: string
+                  enum:
+                  - content_message
+                contents:
+                  type: array
+                  items:
+                    oneOf:
+                    - type: object
+                      required:
+                      - type
+                      - text
+                      properties:
+                        type:
+                          type: string
+                          enum:
+                          - text
+                        text:
+                          type: string
+                          minLength: 1
+                    - type: object
+                      required:
+                      - type
+                      - file_id
+                      properties:
+                        type:
+                          type: string
+                          enum:
+                          - file
+                        file_id:
+                          type: string
+                          format: uuid
+                  minItems: 1
+                  maxItems: 16
+    Task:
+      type: object
+      additionalProperties: false
+      required: [taskId, status]
+      properties:
+        taskId:
+          type: string
+          format: uuid
+          description: Для задачи агента совпадает с input_id. По этому ID можно читать и ранее созданные задачи.
+        status:
+          type: string
+          enum: [queued, running, waiting_approval, succeeded, failed, cancelled, blocked]
+        agentVersionId: {type: string, format: uuid}
+        progress: {type: string}
+        answer: {type: string}
+        sources:
+          type: array
+          items: {$ref: '#/components/schemas/Source'}
+        fileIds:
+          type: array
+          items: {type: string, format: uuid}
+        pendingActionId:
+          type: string
+          description: Внутренний идентификатор шага, сохранённый для совместимости.
+        error: {$ref: '#/components/schemas/Error'}
+        argumentsHash:
+          type: string
+          description: Необязательный хеш аргументов действия для сверки со стороны клиента.
+          pattern: ^[a-f0-9]{64}$
+        toolId: {type: string}
+        confirmationText:
+          type: string
+          description: Описание действия и разрешённых для показа параметров.
+        kind:
+          type: string
+          enum: [task, document, purge]
+        automationId: {type: string, format: uuid}
+        createdAt: {type: string, format: date-time}
+        session_id:
+          type: string
+          format: uuid
+          description: Сессия ручного или автоматического запуска. Для отмены передаётся вместе с taskId.
+        request_id:
+          type: string
+          format: uuid
+          description: Идентификатор ожидающего подтверждения. Его передают в resolveHITL. Внутренний номер шага хранится
+            отдельно.
+    EventsListResponse:
+      type: object
+      properties:
+        cursor:
+          type: integer
+          format: int64
+          description: Необязательная позиция для подписки на поток. Для страниц истории клиент использует offset.
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/EventResponse'}
+        pagination:
+          type: object
+          properties:
+            limit: {type: integer}
+            offset: {type: integer}
+            total: {type: integer}
+            total_all: {type: integer}
+    EventResponse:
+      type: object
+      required: [id, session_id, event_type, created_at, input_id, cursor]
+      properties:
+        id: {type: string, format: uuid}
+        cursor: {type: integer, format: int64}
+        parent_id: {type: string, format: uuid}
+        input_id:
+          type: string
+          format: uuid
+          description: Совпадает с input.id первоначального запроса.
+        session_id: {type: string, format: uuid}
+        agent_version_id: {type: string, format: uuid, nullable: true}
+        event_type: {$ref: '#/components/schemas/EventType'}
+        created_at: {type: string, format: date-time}
+        payload: {$ref: '#/components/schemas/EventPayload'}
+        trace_id: {type: string, nullable: true}
+        span_id: {type: string, nullable: true}
+    EventType:
+      type: string
+      enum: [agent_starting, agent_failed, agent_started, agent_chunk, agent_completed, agent_cancelled, agent_blocked,
+        user_input, agent_message_assistant, agent_message_tool_call, agent_message_system, file_generated, hook_execution,
+        approval_required, approval_resolved, context_overflow, mcp_connections_warning, warning]
+    EventPayload:
+      description: В сохранённой истории S2 доступны обращение и четыре вида завершения.
+      oneOf:
+      - {$ref: '#/components/schemas/EventUser'}
+      - {$ref: '#/components/schemas/EventAgentCompleted'}
+      - {$ref: '#/components/schemas/EventAgentFailed'}
+      - {$ref: '#/components/schemas/EventAgentBlocked'}
+      - {$ref: '#/components/schemas/EventAgentCancelled'}
+    EventUser:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [user]
+        content: {type: string}
+        multi_content:
+          type: array
+          items:
+            type: object
+            required: [type]
+            properties:
+              type:
+                type: string
+                enum: [text, file]
+              text: {type: string}
+              file_id: {type: string, format: uuid}
+              filename: {type: string}
+              mime_type: {type: string}
+              size: {type: integer, format: int64}
+    EventAgentCompleted:
+      type: object
+      required: [type, message]
+      properties:
+        type:
+          type: string
+          enum: [completed]
+        message: {$ref: '#/components/schemas/AgentMessage'}
+    EventAgentFailed:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [failed]
+        error_message: {type: string}
+        error_type:
+          type: string
+          enum: [iteration_limit, rate_limit, tool_error, llm_error, context_length_exceeded, session_error, quota_exceeded,
+            token_quota_exceeded, request_quota_exceeded, message_count_exceeded, timeout_error, knowledge_db_query_too_long,
+            agent_not_active, hook_error, personal_connection_required, model_connection_unavailable, model_unavailable,
+            action_restricted, unknown]
+        details:
+          type: object
+          properties:
+            mcp_connections:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [connection_id, connection_name, code]
+                properties:
+                  connection_id: {type: string, format: uuid}
+                  connection_name: {type: string}
+                  code: {type: string}
+                  header_name: {type: string}
+                  alias: {type: string}
+                  mcp_request_sent: {type: boolean}
+            kind: {type: string}
+            quota_kind:
+              type: string
+              enum: [input_tokens, output_tokens, requests, storage]
+            hook_name: {type: string}
+            exit_code: {type: integer}
+            timed_out: {type: boolean}
+            quota_limit: {type: integer, format: int64, minimum: 0}
+            quota_remaining: {type: integer, format: int64, minimum: 0}
+            parameter: {type: string}
+            limit: {type: integer, format: int64, minimum: 0}
+            actual: {type: integer, format: int64, minimum: 0}
+            retry_after_seconds: {type: integer, format: int64, minimum: 1}
+            agent_id: {type: string, format: uuid}
+            connection_id: {type: string}
+            model_name: {type: string}
+            provider:
+              $ref: '#/components/schemas/ModelConnectionProvider'
+            message: {type: string}
+    EventAgentBlocked:
+      type: object
+      required: [type, reason, message]
+      properties:
+        type:
+          type: string
+          enum: [blocked]
+        reason:
+          type: string
+          enum: [content_filter, policy_denied]
+        message: {$ref: '#/components/schemas/AgentMessage'}
+    EventAgentCancelled:
+      type: object
+      required: [type, reason]
+      properties:
+        type:
+          type: string
+          enum: [cancelled]
+        reason:
+          type: string
+          enum: [user_cancelled, client_disconnected]
+    AgentMessage:
+      type: object
+      properties:
+        text_content: {type: string}
+        finish_reason: {type: string}
+        raw_message:
+          type: object
+          additionalProperties: true
+          description: В ответе с источниками учебный сервис передаёт здесь sources со ссылками на документы.
+    ResolveHITLRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [approve, approve_always, reject]
+    ResolveHITLResponse:
+      type: object
+      required: [request_id, decision, status, resolved_at]
+      properties:
+        request_id: {type: string, format: uuid}
+        decision:
+          type: string
+          enum: [approve, approve_always, reject]
+        status:
+          type: string
+          enum: [pending, resolved]
+        resolved_at: {type: string, format: date-time}
+    SessionAPIError:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: integer}
+        message: {type: string}
+        reason:
+          type: string
+          enum: [mcp_invalid_header, mcp_headers_too_large, mcp_invalid_connection, mcp_connection_in_use, mcp_identity_unavailable,
+            mcp_invalid_alias, mcp_secret_missing, mcp_secret_access_denied, mcp_secret_unavailable, mcp_catalog_tools_limit,
+            mcp_catalog_bytes_limit, mcp_catalog_pages_limit, mcp_discovery_response_bytes_limit, mcp_connection_prepare_timeout,
+            mcp_endpoint_rejected, mcp_auth_rejected, mcp_discovery_failed, mcp_tool_name_collision, mcp_sensitive_payload,
+            mcp_close_failed, mcp_configuration_unavailable, mcp_gateway_unauthorized, agent_not_active, model_connection_required,
+            script_hook_required, sub_agents_not_active, project_keys_missing, hook_name_taken, request_body_too_large,
+            skill_archive_root_file, skill_archive_empty, skill_missing_main_file, skill_duplicate_path, skill_name_mismatch,
+            skill_name_empty, skill_name_too_long, skill_name_invalid_format, skill_description_empty, skill_description_too_long,
+            skill_name_reserved, skill_artifacts_path, skill_frontmatter_parse_error, skill_file_read_error, skill_archive_too_large,
+            skill_too_many_files, skill_uncompressed_too_large, install_rolled_back, install_state_corrupted, personal_connection_required,
+            model_connection_unavailable, model_unavailable]
+        field: {type: string}
+        details: {$ref: '#/components/schemas/ErrorDetails'}
+    ErrorDetails:
+      type: object
+      required: [agent_id, model_name]
+      properties:
+        agent_id: {type: string, format: uuid}
+        connection_id: {type: string}
+        model_name: {type: string}
+        provider:
+          $ref: '#/components/schemas/ModelConnectionProvider'
+    ModelConnectionProvider:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        slug: {type: string}
+        api_key_url: {type: string}
+        api_key_label: {type: string}
+    AgentConfig:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - model
+      - instructions
+      - skills
+      - toolIds
+      - readerGroups
+      - policy
+      - monthlyTokenLimit
+      properties:
+        name:
+          type: string
+        model:
+          type: string
+        instructions:
+          type: string
+        skills:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - name
+            - instruction
+            properties:
+              name:
+                type: string
+              instruction:
+                type: string
+              materialFileIds:
+                type: array
+                items:
+                  type: string
+                  format: uuid
+        toolIds:
+          type: array
+          items:
+            type: string
+        readerGroups:
+          type: array
+          items:
+            type: string
+        policy:
+          type: object
+          additionalProperties: false
+          required:
+          - maskPersonalData
+          - blockedTools
+          - requireConfirmation
+          - allowedDestinations
+          properties:
+            maskPersonalData:
+              type: boolean
+              enum:
+              - true
+            blockedTools:
+              type: array
+              items:
+                type: string
+            requireConfirmation:
+              type: array
+              items:
+                type: string
+            allowedDestinations:
+              type: array
+              items:
+                type: string
+        monthlyTokenLimit:
+          type: integer
+          minimum: 1
+    Automation:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - agentId
+        - prompt
+        - enabled
+        - trigger
+        - firstFireAt
+        - periodSeconds
+        properties:
+          agentId:
+            type: string
+            format: uuid
+          prompt:
+            type: string
+          enabled:
+            type: boolean
+          fileIds:
+            type: array
+            items:
+              type: string
+              format: uuid
+          trigger:
+            type: string
+            enum:
+            - schedule
+          firstFireAt:
+            type: string
+            description: Первый момент запуска с указанием UTC-смещения.
+            format: date-time
+          periodSeconds:
+            type: integer
+            minimum: 1
+            description: Интервал между назначенными срабатываниями в секундах.
+      - type: object
+        additionalProperties: false
+        required:
+        - agentId
+        - prompt
+        - enabled
+        - trigger
+        - eventType
+        properties:
+          agentId:
+            type: string
+            format: uuid
+          prompt:
+            type: string
+          enabled:
+            type: boolean
+          fileIds:
+            type: array
+            items:
+              type: string
+              format: uuid
+          trigger:
+            type: string
+            enum:
+            - event
+          eventType:
+            type: string
+    Example:
+      type: object
+      additionalProperties: false
+      required:
+      - exampleId
+      - prompt
+      - reference
+      properties:
+        exampleId:
+          type: string
+          format: uuid
+        prompt:
+          type: string
+        reference:
+          type: string
+    Evaluation:
+      type: object
+      additionalProperties: false
+      required:
+      - evaluationId
+      - agentVersionId
+      - judgeModel
+      - status
+      - passedCount
+      - completedCount
+      - total
+      - results
+      properties:
+        evaluationId:
+          type: string
+          format: uuid
+        agentVersionId:
+          type: string
+          format: uuid
+        judgeModel:
+          type: string
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - waiting_approval
+          - succeeded
+          - failed
+          - cancelled
+          - blocked
+          description: Прогон завершается со статусом failed, если хотя бы один пример закончился технической ошибкой.
+            Оценка passed=false означает штатный отрицательный вердикт судьи.
+        passedCount:
+          type: integer
+          minimum: 0
+        completedCount:
+          type: integer
+          minimum: 0
+          description: Число примеров с записанным вердиктом или технической ошибкой.
+        total:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        passRate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: После завершения прогона делим passedCount на total. Строки с технической ошибкой учитываем
+            в total.
+        comparisonPassRate:
+          type: number
+          minimum: 0
+          maximum: 1
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - exampleId
+            - answer
+            - passed
+            - reason
+            - prompt
+            - reference
+            properties:
+              exampleId:
+                type: string
+                format: uuid
+              answer:
+                type: string
+                nullable: true
+                description: Полный ответ. Если вызвать агента не удалось, поле равно null.
+              passed:
+                type: boolean
+                nullable: true
+                description: Вердикт судьи. При технической ошибке поле равно null, а reason содержит причину.
+              reason:
+                type: string
+              prompt:
+                type: string
+              reference:
+                type: string
+        nextCursor:
+          type: string
+        error:
+          $ref: '#/components/schemas/Error'
+    ChatEvent:
+      type: object
+      required:
+      - type
+      - messageId
+      properties:
+        type:
+          type: string
+          enum:
+          - accepted
+          - delta
+          - done
+          - error
+        messageId:
+          type: string
+          format: uuid
+          description: ID принятого обращения, равен input.id и input_id события истории.
+        sessionId:
+          type: string
+          format: uuid
+          description: ID сессии, передаваемый в путь listSessionEvents.
+        text:
+          type: string
+          minLength: 1
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        error:
+          $ref: '#/components/schemas/Error'
+      additionalProperties: false
+      oneOf:
+      - properties:
+          type:
+            type: string
+            enum:
+            - accepted
+        required:
+        - sessionId
+        not:
+          anyOf:
+          - required:
+            - text
+          - required:
+            - sources
+          - required:
+            - error
+      - properties:
+          type:
+            type: string
+            enum:
+            - delta
+        required:
+        - text
+        not:
+          anyOf:
+          - required:
+            - sources
+          - required:
+            - error
+      - properties:
+          type:
+            type: string
+            enum:
+            - done
+        required:
+        - sources
+        not:
+          anyOf:
+          - required:
+            - text
+          - required:
+            - error
+      - properties:
+          type:
+            type: string
+            enum:
+            - error
+        required:
+        - error
+        not:
+          anyOf:
+          - required:
+            - text
+          - required:
+            - sources
+      description: После фиксации сообщения API отправляет accepted. Каждый delta добавляет фрагмент к тексту.
+        Время до первого токена измеряем по первому непустому delta.text. Событие done подтверждает сохранение
+        полного ответа и передаёт источники. Без источников массив пуст.
+  responses:
+    BadRequest:
+      description: Поля запроса не прошли проверку.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthenticated:
+      description: Токен отсутствует или просрочен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Недостаточно прав либо политика организации отклонила действие.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Объект отсутствует или недоступен в этом контексте.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Ключ уже использован с другими параметрами либо объект сменил состояние.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    QuotaExceeded:
+      description: Лимит организации или ресурса исчерпан.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: Сервис временно недоступен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UpstreamError:
+      description: Зависимость вернула ошибку.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Timeout:
+      description: Истёк срок ожидания результата.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooLarge:
+      description: Данные превышают допустимый размер.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: Формат содержимого не поддерживается.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Внутренняя ошибка сервиса. После открытия SSE причина приходит в событии error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

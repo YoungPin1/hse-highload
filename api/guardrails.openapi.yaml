@@ -1,0 +1,297 @@
+openapi: 3.0.3
+info:
+  title: guardrails
+  version: 1.0.0
+  description: Проверка текста модели и разрешений на вызов инструментов.
+security:
+- bearer: []
+paths:
+  /api/v1/guardrails/validate:
+    post:
+      operationId: validateContent
+      x-scenarios:
+      - S1
+      - S2
+      - S4
+      - S5
+      summary: Проверить текст запроса или ответа модели
+      description: M передаёт текст, идентификаторы модели и подключения. Если is_blocked равен true, M останавливает запрос или поток.
+        При маскировании M берёт masked_prompt из сработавшей проверки. Если в пределах таймаута нет действительного решения,
+        M завершает запрос с ошибкой. Непроверенный фрагмент остаётся у M.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TextCheck'
+      responses:
+        '200':
+          description: Результат проверки. Блокировка политикой также возвращает HTTP 200.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentVerdict'
+        '400':
+          description: Неверная структура запроса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Токен отсутствует или истёк.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Размер сообщения превышает лимит.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '422':
+          description: Значение поля не прошло проверку.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '500':
+          description: Внутренняя ошибка сервиса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Сервис временно недоступен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '504':
+          description: Истёк срок ожидания ответа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/pdp/check:
+    post:
+      operationId: checkToolPolicy
+      x-scenarios:
+      - S1
+      - S2
+      - S4
+      summary: Проверить вызов инструмента
+      description: Исполнитель передаёт инструмент и аргументы в action.payload. При deny действие отклоняется,
+        при ask исполнитель сохраняет шаг и ждёт решения сотрудника. Повтор проверки того же действия возвращает
+        существующий запрос согласования, пока он ожидает решения. При ошибке проверки или неизвестном вердикте
+        исполнитель останавливает шаг до вызова инструмента.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCheck'
+      responses:
+        '200':
+          description: Решение политики. Для ask поле request_id связывает согласование с этим действием.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolVerdict'
+        '400':
+          description: Неверная структура запроса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Токен отсутствует или истёк.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Размер сообщения превышает лимит.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '422':
+          description: Значение поля не прошло проверку.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '500':
+          description: Внутренняя ошибка сервиса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Сервис временно недоступен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '504':
+          description: Истёк срок ожидания ответа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  schemas:
+    TextCheck:
+      type: object
+      required:
+      - connection_id
+      - model_id
+      - text
+      properties:
+        connection_id:
+          type: string
+          minLength: 1
+        model_id:
+          type: string
+          minLength: 1
+        direction:
+          type: string
+          description: M передаёт request для входа и response для выхода. Если поле пропущено, сервис проверяет политики обоих направлений.
+          enum:
+          - request
+          - response
+        text:
+          type: array
+          items:
+            type: string
+          minItems: 1
+    ContentVerdict:
+      type: object
+      required:
+      - is_blocked
+      properties:
+        is_blocked:
+          type: boolean
+        response_text:
+          type: string
+        triggered_checks:
+          type: array
+          items:
+            type: object
+            required:
+            - policy_id
+            - policy_reaction
+            properties:
+              policy_id:
+                type: integer
+                minimum: 0
+              policy_reaction:
+                type: string
+              entities:
+                type: object
+                required:
+                - masked_prompt
+                properties:
+                  masked_prompt:
+                    type: string
+    ToolCheck:
+      type: object
+      required:
+      - agent_id
+      - action
+      properties:
+        agent_id:
+          type: string
+          minLength: 1
+        action:
+          type: object
+          required:
+          - type
+          - payload
+          properties:
+            type:
+              type: string
+              enum:
+              - tool_call
+            payload:
+              type: object
+              required:
+              - tool_name
+              - arguments
+              properties:
+                tool_name:
+                  type: string
+                arguments:
+                  type: string
+                  description: Аргументы инструмента в виде JSON-строки.
+        context:
+          type: object
+          properties:
+            trace_id:
+              type: string
+    ToolVerdict:
+      type: object
+      required:
+      - verdict
+      anyOf:
+      - properties:
+          verdict:
+            type: string
+            enum: [allow, deny]
+      - required: [request_id]
+        properties:
+          verdict:
+            type: string
+            enum: [ask]
+          request_id:
+            type: string
+            minLength: 1
+      properties:
+        verdict:
+          type: string
+          enum:
+          - allow
+          - ask
+          - deny
+        request_id:
+          type: string
+        reason:
+          type: string
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - message
+          properties:
+            message:
+              type: string
+            type:
+              type: string
+    ValidationError:
+      type: object
+      required:
+      - errors
+      properties:
+        errors:
+          type: array
+          items:
+            type: object
+            required:
+            - message
+            - param
+            properties:
+              message:
+                type: string
+              param:
+                type: string
+              type:
+                type: string

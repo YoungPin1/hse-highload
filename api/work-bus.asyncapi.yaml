@@ -1,0 +1,224 @@
+asyncapi: 3.0.0
+info:
+  title: Обмен сообщениями через NATS JetStream
+  version: 1.0.0
+  description: Принимаем публикацию по PubAck. После обрыва отправитель повторяет те же байты и Nats-Msg-Id. После
+    окна дедупликации потребитель сверяет ID с состоянием задачи или квитанцией. Ссылка на work_id заменяет передачу
+    файлов и тестового набора через шину.
+defaultContentType: application/json
+channels:
+  work:
+    address: work.{kind}
+    description: Команды обработки. Stream с WorkQueuePolicy и дисковым хранением.
+    messages:
+      WorkItem:
+        $ref: '#/components/messages/WorkItem'
+    parameters:
+      kind:
+        enum:
+        - task
+        - control
+        - chat
+        - document
+        - purge
+        - evaluation
+  events:
+    address: events.{tenant}.{run}
+    description: LimitsPolicy. У подписки фильтр по организации и запуску, курсор по последнему событию.
+    messages:
+      RunEvent:
+        $ref: '#/components/messages/RunEvent'
+    parameters:
+      tenant:
+        description: UUID организации
+      run:
+        description: UUID запуска
+  usage:
+    address: model.usage
+    description: JetStream WorkQueuePolicy, отдельный durable consumer.
+    messages:
+      ModelUsage:
+        $ref: '#/components/messages/ModelUsage'
+  ack:
+    address: '{replySubject}'
+    description: Служебный reply subject, который брокер приложил к конкретной доставке. Консьюмер отвечает на него,
+      подтверждая эту доставку.
+    messages:
+      DeliveryAck:
+        $ref: '#/components/messages/DeliveryAck'
+    parameters:
+      replySubject:
+        description: Конкретный reply subject из доставленного сообщения с префиксом $JS.ACK.
+operations:
+  publishWork:
+    action: send
+    channel:
+      $ref: '#/channels/work'
+    description: A отправляет принятый запрос после фиксации намерения в SQL. Повтор использует event_id.
+    x-scenarios:
+    - S1
+    - S2
+    - S3
+    - S4
+    - S5
+  subscribeRunEvents:
+    action: receive
+    channel:
+      $ref: '#/channels/events'
+    description: A открывает подписку до первой публикации команды чата. При переподключении продолжает с курсора.
+    x-scenarios:
+    - S2
+    - S5
+  receiveWork:
+    action: receive
+    channel:
+      $ref: '#/channels/work'
+    description: W получает task, control, chat, document или purge. Истёкший AckWait приводит к повторной доставке.
+      Для тестовых примеров W получает обычный chat.
+    x-scenarios:
+    - S1
+    - S2
+    - S3
+    - S4
+    - S5
+  ackWork:
+    action: send
+    channel:
+      $ref: '#/channels/ack'
+    description: W подтверждает после фиксации результата или паузы в SQL. Временную ошибку откладывает через NAK,
+      во время обработки продлевает AckWait.
+    x-scenarios:
+    - S1
+    - S2
+    - S3
+    - S4
+    - S5
+  publishRunEvent:
+    action: send
+    channel:
+      $ref: '#/channels/events'
+    description: W передаёт части текста по порядку, а после finishChat публикует done со списком источников. При повторе доставки уже
+      завершённого чата восстанавливает тот же терминальный ответ по SQL. Для финального события ID устойчиво выводится
+      из run_id и типа завершения.
+    x-scenarios:
+    - S2
+    - S5
+  replayWork:
+    action: send
+    channel:
+      $ref: '#/channels/work'
+    description: W повторяет неподтверждённые команды dispatch_outbox с исходным event_id в прежний subject.
+    x-scenarios:
+    - S1
+    - S2
+    - S3
+    - S4
+    - S5
+  publishScheduledWork:
+    action: send
+    channel:
+      $ref: '#/channels/work'
+    description: J публикует команду task для наступившего времени расписания. Повторы используют один event_id.
+    x-scenarios:
+    - S4
+  receiveEvaluation:
+    action: receive
+    channel:
+      $ref: '#/channels/work'
+    description: V подписан только на work.evaluation. Перед чтением датасета проверяет право выполнять данный прогон.
+    x-scenarios:
+    - S5
+  ackEvaluation:
+    action: send
+    channel:
+      $ref: '#/channels/ack'
+    description: V подтверждает доставку после записи конечного статуса прогона. Дубликат находит сохранённый результат.
+    x-scenarios:
+    - S5
+  publishUsage:
+    action: send
+    channel:
+      $ref: '#/channels/usage'
+    description: M публикует сохранённую в PostgreSQL квитанцию с размером резерва и фактическим расходом. Nats-Msg-Id совпадает с request_id.
+    x-scenarios:
+    - S1
+    - S2
+    - S4
+    - S5
+  receiveUsage:
+    action: receive
+    channel:
+      $ref: '#/channels/usage'
+    description: M получает квитанцию и по request_id сверяет её с 17d beginUsageApply в PostgreSQL.
+    x-scenarios:
+    - S1
+    - S2
+    - S4
+    - S5
+  ackUsage:
+    action: send
+    channel:
+      $ref: '#/channels/ack'
+    description: M отвечает ACK после 17e finishUsageApply. Если 17d уже нашёл дату списания, M сразу подтверждает повтор.
+    x-scenarios:
+    - S1
+    - S2
+    - S4
+    - S5
+components:
+  messages:
+    WorkItem:
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: ./events/work-item.schema.json
+      headers:
+        type: object
+        required:
+        - Nats-Msg-Id
+        properties:
+          Nats-Msg-Id:
+            type: string
+            format: uuid
+            description: Совпадает с event_id в теле сообщения.
+    RunEvent:
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: ./events/run-event.schema.json
+      headers:
+        type: object
+        required:
+        - Nats-Msg-Id
+        properties:
+          Nats-Msg-Id:
+            type: string
+            format: uuid
+            description: Совпадает с event_id в теле сообщения.
+    ModelUsage:
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: ./events/model-usage.schema.json
+      headers:
+        type: object
+        required:
+        - Nats-Msg-Id
+        properties:
+          Nats-Msg-Id:
+            type: string
+            format: uuid
+            description: Совпадает с request_id в теле сообщения.
+    DeliveryAck:
+      contentType: text/plain
+      payload:
+        type: string
+        enum:
+        - +ACK
+        - -NAK
+        - +WPI
+servers:
+  broker:
+    host: broker:4222
+    protocol: nats
+    description: Имя контейнера брокера в учебной сети.
