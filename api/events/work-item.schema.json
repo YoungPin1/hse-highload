@@ -1,0 +1,333 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WorkItem",
+  "$comment": "Команда JetStream. event_id остаётся прежним при повторной публикации. work_id указывает запись в PostgreSQL. S1–S5.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "work_id",
+        "tenant_id",
+        "kind",
+        "payload"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "const": "task"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "task_id",
+            "trigger"
+          ],
+          "properties": {
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "trigger": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "schedule",
+                "event"
+              ]
+            },
+            "automation_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "trigger": {
+                    "enum": [
+                      "schedule",
+                      "event"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "automation_id"
+                ]
+              }
+            }
+          ]
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "work_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "$comment": "Сценарии S1, S4."
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "work_id",
+        "tenant_id",
+        "kind",
+        "payload"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "const": "document"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "document_id",
+            "version_id",
+            "object_id"
+          ],
+          "properties": {
+            "document_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "object_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "work_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "$comment": "Сценарии S3."
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "work_id",
+        "tenant_id",
+        "kind",
+        "payload"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "const": "purge"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "document_id"
+          ],
+          "properties": {
+            "document_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "object_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "work_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "$comment": "Сценарии S3."
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "work_id",
+        "tenant_id",
+        "kind",
+        "payload"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "const": "evaluation"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "evaluation_id"
+          ],
+          "properties": {
+            "evaluation_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "work_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "$comment": "Сценарии S5."
+    },
+    {
+      "type": "object",
+      "required": [
+        "event_id",
+        "work_id",
+        "tenant_id",
+        "kind",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "work_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "const": "chat"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "thread_id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "thread_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "$comment": "S2, S5. work_id — ID сообщения обычного или тестового диалога."
+    },
+    {
+      "type": "object",
+      "required": [
+        "event_id",
+        "work_id",
+        "tenant_id",
+        "kind",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "work_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "const": "control"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "action",
+                "step_id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "approve",
+                    "reject"
+                  ]
+                },
+                "step_id": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "action"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "const": "cancel"
+                },
+                "step_id": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "$comment": "S1, S4. Решение о ранее сохранённом шаге; для отмены step_id не обязателен."
+    }
+  ]
+}

@@ -1,0 +1,387 @@
+openapi: 3.0.3
+info:
+  title: model-api
+  version: 1.0.0
+  description: Текстовый интерфейс инференса для агента и модели-судьи. Формат запросов и ответов совместим
+    с Chat Completions.
+security:
+- bearer: []
+paths:
+  /v1/chat/completions:
+    post:
+      operationId: generate
+      x-scenarios:
+      - S1
+      - S2
+      - S4
+      - S5
+      summary: Получить ответ модели
+      description: Исполнитель задаёт модель, сообщения и разрешённые инструменты. При потоковом ответе исполнители
+        запрашивают stream_options.include_usage. Если показания не пришли, резерв остаётся до сверки. Вызов
+        судьи идёт с stream=false. Судья получает вопрос, эталон и ответ агента в messages и возвращает вердикт.
+        Повтор принятого запроса создаёт новую генерацию.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Request'
+      responses:
+        '200':
+          description: При stream=false возвращается один ответ. При stream=true приходят части ответа модели.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Completion'
+            text/event-stream:
+              schema:
+                type: string
+                description: 'Текст приходит в choices[].delta.content. Фрагменты имени и JSON-аргументов вызова
+                  инструмента объединяем по индексу в delta.tool_calls. При include_usage счётчики могут прийти
+                  отдельно с пустым choices. Успешный поток заканчивается data: [DONE]. При сбое возможны event:
+                  error с объектом Error или обрыв до [DONE].'
+              x-event-data-schema:
+                oneOf:
+                - $ref: '#/components/schemas/Chunk'
+                - $ref: '#/components/schemas/Error'
+        '400':
+          description: Неверная структура запроса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Токен отсутствует или истёк.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Доступ запрещён.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Размер сообщения превышает лимит.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Значение поля не прошло проверку.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Исчерпана квота или лимит запросов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Внутренняя ошибка сервиса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Ошибка ответа следующего сервиса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Сервис временно недоступен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '504':
+          description: Истёк срок ожидания ответа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  schemas:
+    Request:
+      type: object
+      required:
+      - model
+      - messages
+      properties:
+        model:
+          type: string
+          minLength: 1
+        messages:
+          type: array
+          items:
+            allOf:
+            - $ref: '#/components/schemas/Message'
+            - anyOf:
+              - required: [content]
+                properties:
+                  content:
+                    type: string
+                    minLength: 1
+              - required: [tool_calls]
+                properties:
+                  role:
+                    type: string
+                    enum: [assistant]
+                  tool_calls:
+                    type: array
+                    minItems: 1
+                    items:
+                      $ref: '#/components/schemas/ToolCall'
+          minItems: 1
+        stream:
+          type: boolean
+          default: false
+        stream_options:
+          type: object
+          properties:
+            include_usage:
+              type: boolean
+        tools:
+          type: array
+          items:
+            type: object
+            required:
+            - type
+            - function
+            properties:
+              type:
+                type: string
+                enum:
+                - function
+              function:
+                type: object
+                required:
+                - name
+                - parameters
+                properties:
+                  name:
+                    type: string
+                  description:
+                    type: string
+                  parameters:
+                    type: object
+                    additionalProperties: true
+        max_completion_tokens:
+          type: integer
+          minimum: 1
+          maximum: 16000
+    Message:
+      type: object
+      required:
+      - role
+      properties:
+        role:
+          type: string
+          enum:
+          - system
+          - user
+          - assistant
+          - tool
+        content:
+          type: string
+          nullable: true
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCall'
+        tool_call_id:
+          type: string
+    ToolCall:
+      type: object
+      required:
+      - id
+      - type
+      - function
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+          - function
+        function:
+          type: object
+          required:
+          - name
+          - arguments
+          properties:
+            name:
+              type: string
+            arguments:
+              type: string
+    Usage:
+      type: object
+      required:
+      - prompt_tokens
+      - completion_tokens
+      - total_tokens
+      properties:
+        prompt_tokens:
+          type: integer
+          minimum: 0
+        completion_tokens:
+          type: integer
+          minimum: 0
+        total_tokens:
+          type: integer
+          minimum: 0
+    Completion:
+      type: object
+      required:
+      - id
+      - object
+      - created
+      - model
+      - choices
+      - usage
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          enum:
+          - chat.completion
+        created:
+          type: integer
+          minimum: 0
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            type: object
+            required:
+            - index
+            - message
+            - finish_reason
+            properties:
+              index:
+                type: integer
+                minimum: 0
+              message:
+                $ref: '#/components/schemas/Message'
+              finish_reason:
+                type: string
+                description: stop завершает ответ, tool_calls передаёт управление инструменту, length означает
+                  достижение лимита, content_filter — остановку проверкой содержимого.
+        usage:
+          $ref: '#/components/schemas/Usage'
+    Chunk:
+      type: object
+      required:
+      - id
+      - object
+      - created
+      - model
+      - choices
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          enum:
+          - chat.completion.chunk
+        created:
+          type: integer
+          minimum: 0
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            type: object
+            required:
+            - index
+            - delta
+            properties:
+              index:
+                type: integer
+                minimum: 0
+              delta:
+                type: object
+                properties:
+                  role:
+                    type: string
+                  content:
+                    type: string
+                    nullable: true
+                  tool_calls:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - index
+                      properties:
+                        index:
+                          type: integer
+                          minimum: 0
+                        id:
+                          type: string
+                        type:
+                          type: string
+                          enum:
+                          - function
+                        function:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                            arguments:
+                              type: string
+                    nullable: true
+              finish_reason:
+                type: string
+                description: stop завершает ответ, tool_calls передаёт управление инструменту, length означает
+                  достижение лимита, content_filter — остановку проверкой содержимого.
+                nullable: true
+        usage:
+          type: object
+          required:
+          - prompt_tokens
+          - completion_tokens
+          - total_tokens
+          properties:
+            prompt_tokens:
+              type: integer
+              minimum: 0
+            completion_tokens:
+              type: integer
+              minimum: 0
+            total_tokens:
+              type: integer
+              minimum: 0
+          nullable: true
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - message
+          - type
+          properties:
+            message:
+              type: string
+            type:
+              type: string
+            param:
+              type: string
+              nullable: true
+            code:
+              type: string
+              nullable: true

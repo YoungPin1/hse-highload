@@ -1,0 +1,207 @@
+openapi: 3.0.3
+info:
+  title: external-integration
+  version: 1.0.0
+  description: Профиль MCP Streamable HTTP для вызовов внешних инструментов. Клиент принимает application/json
+    и text/event-stream.
+security:
+- bearer: []
+paths:
+  /api/v1/mcp/{id}:
+    post:
+      operationId: invokeTool
+      x-scenarios:
+      - S1
+      - S2
+      - S4
+      summary: Вызвать внешний инструмент
+      description: Вызов по уже установленному MCP-соединению. Режим чтения или записи определяется зарегистрированным
+        инструментом и аргументами. Поле JSON-RPC id связывает запрос и ответ, но не устраняет повторную запись
+        во внешней системе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Call'
+      responses:
+        '200':
+          description: Ответ JSON-RPC. При isError=true транспорт исправен, но инструмент сообщил об ошибке.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reply'
+            text/event-stream:
+              schema:
+                type: string
+                description: В поле data приходит JSON-RPC. Завершающий ответ содержит id исходного запроса.
+              x-event-data-schema:
+                $ref: '#/components/schemas/Reply'
+        '400':
+          description: Неверная структура запроса.
+        '401':
+          description: Токен отсутствует или истёк.
+        '403':
+          description: Доступ запрещён.
+        '404':
+          description: Подключение удалено либо сессия MCP больше не существует.
+        '406':
+          description: Тип ответа не указан в Accept.
+        '409':
+          description: Подключение требует авторизации или сменило состояние. Исполнитель проверяет подключение до следующего вызова.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '413':
+          description: Размер сообщения превышает лимит.
+        '415':
+          description: Тип содержимого запроса не поддерживается.
+        '429':
+          description: Исчерпана квота или лимит запросов.
+        '500':
+          description: Внутренняя ошибка сервиса.
+        '502':
+          description: Ошибка ответа следующего сервиса.
+        '503':
+          description: Сервис временно недоступен.
+        '504':
+          description: Истёк срок ожидания ответа.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: UUID зарегистрированного подключения к внешнему MCP-серверу.
+        schema:
+          type: string
+          format: uuid
+      - name: MCP-Protocol-Version
+        in: header
+        required: true
+        description: Версия, согласованная при открытии подключения.
+        schema:
+          type: string
+      - name: Mcp-Session-Id
+        in: header
+        required: false
+        description: Идентификатор сессии, если сервер выдал его при инициализации.
+        schema:
+          type: string
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен пользователя, от имени которого агент вызывает инструмент.
+  schemas:
+    GatewayError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+          example: oauth_reauthorization_required
+        mcp_request_sent:
+          type: boolean
+          description: true означает, что запрос уже ушёл во внешнюю систему. Если поле отсутствует, исход вызова неизвестен.
+    Call:
+      type: object
+      required:
+      - jsonrpc
+      - id
+      - method
+      - params
+      properties:
+        jsonrpc:
+          type: string
+          enum:
+          - '2.0'
+        id:
+          oneOf:
+          - type: string
+          - type: integer
+        method:
+          type: string
+          enum:
+          - tools/call
+        params:
+          type: object
+          required:
+          - name
+          properties:
+            name:
+              type: string
+              description: Имя инструмента на выбранном MCP-сервере.
+            arguments:
+              type: object
+              additionalProperties: true
+    Reply:
+      oneOf:
+      - type: object
+        required:
+        - jsonrpc
+        - id
+        - result
+        properties:
+          jsonrpc:
+            type: string
+            enum:
+            - '2.0'
+          id:
+            oneOf:
+            - type: string
+            - type: integer
+          result:
+            type: object
+            required:
+            - content
+            properties:
+              content:
+                description: Для инструментов этого проекта результат передаётся текстовыми блоками.
+                type: array
+                items:
+                  type: object
+                  required:
+                  - type
+                  - text
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                      - text
+                    text:
+                      type: string
+              structuredContent:
+                type: object
+                additionalProperties: true
+              isError:
+                type: boolean
+        additionalProperties: false
+      - type: object
+        required:
+        - jsonrpc
+        - id
+        - error
+        properties:
+          jsonrpc:
+            type: string
+            enum:
+            - '2.0'
+          id:
+            oneOf:
+            - type: string
+              nullable: true
+            - type: integer
+          error:
+            type: object
+            required:
+            - code
+            - message
+            properties:
+              code:
+                type: integer
+              message:
+                type: string
+              data: {}

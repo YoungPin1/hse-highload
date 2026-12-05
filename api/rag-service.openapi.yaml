@@ -1,0 +1,516 @@
+openapi: 3.1.0
+info:
+  title: rag-service
+  version: 1.0.0
+  description: Индексирование документов, очистка удалённых версий и поиск в базах организации. Для чтения проверяет
+    подписанный контекст пользователя.
+security:
+- serviceToken: []
+paths:
+  /api/v1/vector_stores/{vector_store_id}/chunk-search:
+    post:
+      summary: Поиск чанков в одной базе знаний
+      description: R проверяет токен доступа и область доступа к базе из URL. Организацию и пользователя берёт из
+        проверенного токена. В Qdrant ограничивает выборку этой организацией и базой. Перед выдачей сверяет в PostgreSQL
+        действующие права и активную версию каждого документа (8a). Устаревшие и удалённые версии исключает до применения
+        offset и limit. count — число элементов возвращённой страницы. В сценариях S1, S2 и S4 W задаёт limit=5.
+        Для нескольких баз вызывает операцию по одному разу на базу.
+      operationId: chunk_search_api_v1_vector_stores__vector_store_id__chunk_search_post
+      parameters:
+      - name: vector_store_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          description: ID векторного хранилища
+          title: Vector Store Id
+        description: ID векторного хранилища
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChunkSearchRequest'}
+      responses:
+        '200':
+          description: Страница чанков одной базы знаний.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChunkSearchResponse'}
+        '422':
+          description: Ошибка формата запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidationErrorResponse'}
+        '500':
+          description: Внутренняя ошибка RAG-сервиса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyInternalErrorResponse'}
+        default:
+          description: Ошибка доступа, поиска или зависимого сервиса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+      x-scenarios: [S1, S2, S4]
+      security:
+      - userContext: []
+  /index:
+    post:
+      operationId: indexDocument
+      x-scenarios:
+      - S3
+      summary: Подготовить и опубликовать версию
+      description: Внутренняя команда W для сценария S3 учебного проекта. R читает исходник из S3, извлекает текст, при необходимости выполняет OCR, строит чанки и векторы.
+        В Qdrant записывает весь набор с ID версии, затем в PostgreSQL публикует активную версию. Сбой до публикации
+        сохраняет прежнюю выдачу. Повтор использует прежние ID точек.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - tenantId
+              - documentId
+              - versionId
+              - objectId
+              - checksum
+              properties:
+                tenantId:
+                  type: string
+                  format: uuid
+                documentId:
+                  type: string
+                  format: uuid
+                versionId:
+                  type: string
+                  format: uuid
+                objectId:
+                  type: string
+                  format: uuid
+                checksum:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+      responses:
+        '200':
+          description: Версия опубликована либо успела устареть.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - versionId
+                - state
+                - chunks
+                properties:
+                  versionId:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                    enum:
+                    - published
+                    - superseded
+                  chunks:
+                    type: integer
+                    minimum: 0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /purges:
+    post:
+      operationId: purgeDocument
+      x-scenarios:
+      - S3
+      summary: Очистить удалённый документ
+      description: Внутренняя команда W для сценария S3 учебного проекта. R проверяет метку удаления в PostgreSQL. Удаляет точки документа из Qdrant и исходники из S3. Отсутствующий
+        объект считается удалённым. После частичной ошибки повторяет оставшуюся очистку.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - tenantId
+              - documentId
+              - purgeId
+              properties:
+                tenantId:
+                  type: string
+                  format: uuid
+                documentId:
+                  type: string
+                  format: uuid
+                purgeId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Очистка завершена.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - documentId
+                properties:
+                  documentId:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    userContext:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен доступа с контекстом пользователя и организации, который W передаёт при поиске.
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Сервисный токен с ограниченной аудиторией. Клиент передаёт tenantId и права действующего пользователя
+        в подписанном контексте.
+  schemas:
+    ChunkSearchRequest:
+      properties:
+        text: {type: string, minLength: 1}
+        filter:
+          anyOf:
+          - {$ref: '#/components/schemas/MetadataFilterBlock'}
+          - {additionalProperties: true, type: object}
+          - {type: 'null'}
+        limit:
+          type: integer
+          maximum: 100.0
+          minimum: 1.0
+          default: 10
+          description: В сценариях ДЗ исполнитель запрашивает пять чанков.
+        offset:
+          type: integer
+          maximum: 1000.0
+          minimum: 0.0
+          default: 0
+        score_threshold: {type: number, maximum: 1.0, minimum: 0.0, default: 0.7}
+      additionalProperties: false
+      type: object
+      required: [text]
+    MetadataFilterBlock:
+      properties:
+        version:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        type: {type: string, const: block}
+        operator: {type: string, const: AND}
+        conditions:
+          items:
+            oneOf:
+            - {$ref: '#/components/schemas/EqualsFilterCondition'}
+            - {$ref: '#/components/schemas/ListFilterCondition'}
+            - {$ref: '#/components/schemas/CompareFilterCondition'}
+            - {$ref: '#/components/schemas/IntervalFilterCondition'}
+            - {$ref: '#/components/schemas/NoValueFilterCondition'}
+            discriminator:
+              propertyName: operator
+              mapping:
+                '!=': '#/components/schemas/EqualsFilterCondition'
+                <: '#/components/schemas/CompareFilterCondition'
+                <=: '#/components/schemas/CompareFilterCondition'
+                '=': '#/components/schemas/EqualsFilterCondition'
+                '>': '#/components/schemas/CompareFilterCondition'
+                '>=': '#/components/schemas/CompareFilterCondition'
+                any of: '#/components/schemas/ListFilterCondition'
+                empty: '#/components/schemas/NoValueFilterCondition'
+                in interval: '#/components/schemas/IntervalFilterCondition'
+                not any of: '#/components/schemas/ListFilterCondition'
+                not empty: '#/components/schemas/NoValueFilterCondition'
+          type: array
+          maxItems: 50
+      additionalProperties: false
+      type: object
+      required: [type, operator]
+    EqualsFilterCondition:
+      properties:
+        type: {type: string, const: file}
+        name: {type: string}
+        operator:
+          type: string
+          enum: ['=', '!=']
+        value:
+          anyOf:
+          - {type: boolean}
+          - {type: number}
+          - {type: string}
+      additionalProperties: false
+      type: object
+      required: [type, name, operator, value]
+    ListFilterCondition:
+      properties:
+        type: {type: string, const: file}
+        name: {type: string}
+        operator:
+          type: string
+          enum: [any of, not any of]
+        value:
+          anyOf:
+          - items: {type: string}
+            type: array
+          - items: {type: number}
+            type: array
+          minLength: 1
+      additionalProperties: false
+      type: object
+      required: [type, name, operator, value]
+    CompareFilterCondition:
+      properties:
+        type: {type: string, const: file}
+        name: {type: string}
+        operator:
+          type: string
+          enum: ['>', <, '>=', <=]
+        value:
+          anyOf:
+          - {type: number}
+          - {type: string}
+      additionalProperties: false
+      type: object
+      required: [type, name, operator, value]
+    IntervalFilterCondition:
+      properties:
+        type: {type: string, const: file}
+        name: {type: string}
+        operator: {type: string, const: in interval}
+        value:
+          items: {type: string}
+          type: array
+          maxItems: 2
+          minItems: 2
+      additionalProperties: false
+      type: object
+      required: [type, name, operator, value]
+    NoValueFilterCondition:
+      properties:
+        type: {type: string, const: file}
+        name: {type: string}
+        operator:
+          type: string
+          enum: [empty, not empty]
+      additionalProperties: false
+      type: object
+      required: [type, name, operator]
+    ChunkSearchResponse:
+      properties:
+        items:
+          items: {$ref: '#/components/schemas/ChunkSearchResultItem'}
+          type: array
+        count: {type: integer}
+      type: object
+      required: [items, count]
+    ChunkSearchResultItem:
+      properties:
+        id: {type: string, format: uuid}
+        text: {type: string}
+        order_id: {type: integer}
+        created_at:
+          type: string
+          format: date-time
+          description: Время создания чанка.
+        vector_store_id: {type: string, format: uuid}
+        vector_store_file_id:
+          type: string
+          format: uuid
+          description: Идентификатор файла в базе знаний.
+        filename:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        attributes:
+          additionalProperties: true
+          type: object
+          description: Метаданные файла. В проекте R добавляет version_id и locator проверенной версии. Их значения
+            берёт из индекса и метаданных публикации. Загруженные пользователем атрибуты не меняют эти поля.
+        score:
+          anyOf:
+          - {type: number}
+          - {type: 'null'}
+      type: object
+      required: [id, text, order_id, created_at, vector_store_id, vector_store_file_id]
+    ValidationErrorResponse:
+      properties:
+        request_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        code: {type: string, default: VALIDATION_ERROR}
+        details:
+          items: {$ref: '#/components/schemas/ValidationErrorDetail'}
+          type: array
+      type: object
+      required: [details]
+    ValidationErrorDetail:
+      properties:
+        type: {type: string}
+        field:
+          items:
+            anyOf:
+            - {type: string}
+            - {type: integer}
+          type: array
+        message:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+      type: object
+      required: [type, field]
+    LegacyInternalErrorResponse:
+      properties:
+        detail: {type: string, default: Internal Server Error}
+        error: {type: string}
+      type: object
+      required: [error]
+    ErrorResponse:
+      properties:
+        request_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        error: {$ref: '#/components/schemas/ErrorDetails'}
+      type: object
+      required: [error]
+    ErrorDetails:
+      properties:
+        code: {type: string}
+        message: {type: string}
+        param:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        type: {$ref: '#/components/schemas/ErrorType'}
+      type: object
+      required: [code, message, type]
+    ErrorType:
+      type: string
+      enum: [request_error, api_error, unknown_error]
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - requestId
+      properties:
+        code:
+          type: string
+          description: Машинно-читаемая причина. forbidden_by_policy и quota_exceeded обозначают штатный отказ.
+            safety_unavailable, internal_error и deadline_exceeded обозначают технический сбой.
+        message:
+          type: string
+        requestId:
+          type: string
+          format: uuid
+  responses:
+    BadRequest:
+      description: Поля запроса не прошли проверку.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthenticated:
+      description: Токен отсутствует или просрочен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Недостаточно прав либо политика организации отклонила действие.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Объект отсутствует или недоступен в этом контексте.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    QuotaExceeded:
+      description: Лимит организации или ресурса исчерпан.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: Сервис временно недоступен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Timeout:
+      description: Истёк срок ожидания результата.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Ключ уже использован с другими параметрами либо объект сменил состояние.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooLarge:
+      description: Данные превышают допустимый размер.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: Формат содержимого не поддерживается.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Внутренняя ошибка сервиса обработки документов.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
