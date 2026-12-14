@@ -1,0 +1,13 @@
+global:
+  prod: true
+
+assistant-api:
+  replicas: 9
+  maxReplicas: 12
+agent-worker: {replicas: 12}
+model-api: {replicas: 9}
+rag-service: {replicas: 9}
+sandbox: {replicas: 9}
+guardrails: {replicas: 6}
+job-scheduler: {replicas: 3}
+evaluator: {replicas: 3}
