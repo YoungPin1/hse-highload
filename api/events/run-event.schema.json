@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RunEvent",
+  "$comment": "S2, S5. Клиент собирает ответ из delta. Событие done содержит ссылки на источники. Для пустого списка источников передаём [].",
+  "type": "object",
+  "required": [
+    "event_id",
+    "tenant_id",
+    "run_id",
+    "sequence",
+    "type"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "tenant_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "type": {
+      "enum": [
+        "delta",
+        "done",
+        "error"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "code": {
+      "type": "string"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "locator"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "locator": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "delta"
+        },
+        "sequence": {
+          "maximum": 2147483646
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "sources"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "done"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "code"
+            ]
+          }
+        ]
+      },
+      "required": [
+        "sources"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "error"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "sources"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
