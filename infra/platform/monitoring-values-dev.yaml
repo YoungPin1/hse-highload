@@ -1,0 +1,26 @@
+crds: {enabled: true}
+grafana: {enabled: false}
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+
+prometheusOperator:
+  enabled: true
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+
+prometheus:
+  enabled: true
+  prometheusSpec:
+    resources:
+      requests: {cpu: 300m, memory: 640Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: csi-ceph-ssd
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 10Gi}

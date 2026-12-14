@@ -1,0 +1,44 @@
+assistant-api:
+  grace: 330
+  resources:
+    requests: {cpu: "1", memory: 1536Mi}
+    limits: {cpu: "2", memory: 3Gi}
+
+agent-worker:
+  http: false
+  grace: 630
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {cpu: "2", memory: 4Gi}
+
+model-api:
+  resources: &small
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "2", memory: 2Gi}
+
+rag-service:
+  grace: 630
+  resources:
+    requests: {cpu: "2", memory: 4Gi}
+    limits: {cpu: "4", memory: 8Gi}
+
+sandbox:
+  resources:
+    requests: {cpu: "3", memory: 4Gi}
+    limits: {cpu: "4", memory: 8Gi}
+
+guardrails:
+  resources: *small
+
+job-scheduler:
+  http: false
+  resources:
+    requests: {cpu: "250m", memory: 512Mi}
+    limits: {cpu: "500m", memory: 1Gi}
+
+evaluator:
+  http: false
+  grace: 630
+  resources:
+    requests: {cpu: "500m", memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}

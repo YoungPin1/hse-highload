@@ -1,0 +1,23 @@
+apiVersion: v2
+name: assistant
+version: 0.1.0
+dependencies:
+  - &service
+    name: service
+    alias: assistant-api
+    version: 0.1.0
+    repository: file://../service
+  - <<: *service
+    alias: agent-worker
+  - <<: *service
+    alias: model-api
+  - <<: *service
+    alias: rag-service
+  - <<: *service
+    alias: sandbox
+  - <<: *service
+    alias: guardrails
+  - <<: *service
+    alias: job-scheduler
+  - <<: *service
+    alias: evaluator

@@ -1,0 +1,33 @@
+nats:
+  config:
+    cluster:
+      enabled: true
+      replicas: 3
+    jetstream:
+      fileStore:
+        maxSize: 40Gi
+        pvc:
+          size: 50Gi
+  container:
+    resources:
+      requests: {cpu: 1, memory: 2Gi}
+  podTemplate:
+    topologySpreadConstraints:
+      topology.kubernetes.io/zone:
+        maxSkew: 1
+        whenUnsatisfiable: DoNotSchedule
+
+qdrant:
+  replicaCount: 6
+  resources:
+    requests: {cpu: 4, memory: 16Gi}
+  persistence:
+    size: 5Ti
+  podDisruptionBudget: {enabled: true}
+  topologySpreadConstraints:
+    - topologyKey: topology.kubernetes.io/zone
+      maxSkew: 1
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: qdrant
