@@ -1,0 +1,26 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: assistant
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  namespaceSelector: {matchNames: [assistant]}
+  selector:
+    matchLabels: {sidecar.istio.io/inject: "true"}
+  podMetricsEndpoints:
+    - {port: metrics, path: /metrics, interval: 30s}
+    - {port: http-envoy-prom, path: /stats/prometheus, interval: 30s}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: gateway
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  namespaceSelector: {matchNames: [istio-system]}
+  selector:
+    matchLabels: {istio: ingressgateway}
+  podMetricsEndpoints:
+    - {port: http-envoy-prom, path: /stats/prometheus, interval: 30s}

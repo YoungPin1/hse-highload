@@ -1,0 +1,41 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: assistant, namespace: argocd}
+spec:
+  sourceRepos:
+    - https://github.com/YoungPin1/hse-highload.git
+  destinations:
+    - {name: dev-app, namespace: assistant}
+    - {name: prod-app, namespace: assistant}
+    - {name: dev-gpu, namespace: assistant}
+    - {name: prod-gpu, namespace: assistant}
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: ServiceAccount}
+    - {group: apps, kind: Deployment}
+    - {group: apps, kind: StatefulSet}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: networking.istio.io, kind: Gateway}
+    - {group: networking.istio.io, kind: VirtualService}
+    - {group: networking.istio.io, kind: DestinationRule}
+    - {group: security.istio.io, kind: PeerAuthentication}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: monitoring, namespace: argocd}
+spec:
+  sourceRepos:
+    - https://github.com/YoungPin1/hse-highload.git
+  destinations:
+    - {name: dev-app, namespace: monitoring}
+    - {name: prod-app, namespace: monitoring}
+    - {name: dev-gpu, namespace: monitoring}
+    - {name: prod-gpu, namespace: monitoring}
+    - {name: dev-app, namespace: istio-system}
+    - {name: prod-app, namespace: istio-system}
+  namespaceResourceWhitelist:
+    - {group: monitoring.coreos.com, kind: PodMonitor}
+    - {group: monitoring.coreos.com, kind: PrometheusRule}
+    - {group: telemetry.istio.io, kind: Telemetry}

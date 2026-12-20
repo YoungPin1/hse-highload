@@ -1,0 +1,6 @@
+host: models.internal
+global:
+  prod: true
+
+qwen4: {replicas: 12}
+rag-models: {replicas: 16}

@@ -1,0 +1,44 @@
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: internal
+spec:
+  selector: {istio: ingressgateway}
+  servers:
+    - port: {number: 443, name: https, protocol: HTTPS}
+      hosts: [{{ .Values.host }}]
+      tls: {mode: MUTUAL, credentialName: models-tls}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: models
+spec:
+  hosts: [{{ .Values.host }}]
+  gateways: [internal]
+  http:
+    - name: task
+      match:
+        - uri: &chat {exact: /v1/chat/completions}
+          headers: {x-call: {exact: task}}
+      route: &llm [{destination: {host: qwen4, port: {number: 8080}}}]
+      timeout: 400s
+      retries: {attempts: 0}
+    - name: test
+      match:
+        - uri: *chat
+          headers: {x-call: {exact: test}}
+      route: *llm
+      timeout: 60s
+      retries: {attempts: 0}
+    - name: generate
+      match:
+        - uri: *chat
+      route: *llm
+      timeout: 100s
+      retries: {attempts: 0}
+    - name: rag
+      match:
+        - uri: {prefix: /rag/}
+      route: [{destination: {host: rag-models, port: {number: 8080}}}]
+      retries: {attempts: 0}

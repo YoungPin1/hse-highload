@@ -1,0 +1,17 @@
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata: {name: history, namespace: istio-system}
+spec:
+  selector:
+    matchLabels: {istio: ingressgateway}
+  metrics:
+    - providers: [{name: prometheus}]
+      overrides:
+        - match: {metric: ALL_METRICS, mode: CLIENT}
+          tagOverrides:
+            scenario:
+              value: >-
+                request.method == 'GET' && request.url_path.matches('^/api/v1/sessions/[^/]+/events$')
+                && request.query.matches('(^|&)limit=50(&|$)')
+                && !request.query.matches('(^|&)(offset=0*[1-9]|order=asc|scope=project|query=|event_type=|trace_id=)')
+                ? 'history' : 'other'

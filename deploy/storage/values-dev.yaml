@@ -1,0 +1,19 @@
+nats:
+  config:
+    jetstream:
+      fileStore:
+        pvc:
+          size: 10Gi
+  container:
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+  podDisruptionBudget: {enabled: false}
+
+qdrant:
+  replicaCount: 1
+  config:
+    cluster: {enabled: false}
+  resources:
+    requests: {cpu: 2, memory: 4Gi}
+  persistence:
+    size: 10Gi

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: inference
+version: 0.1.0
+dependencies:
+  - name: service
+    alias: qwen4
+    version: 0.1.0
+    repository: file://../service
+  - name: service
+    alias: rag-models
+    version: 0.1.0
+    repository: file://../service

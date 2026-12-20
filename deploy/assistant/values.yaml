@@ -1,0 +1,171 @@
+assistant-api:
+  grace: 330
+  resources:
+    requests: {cpu: "1", memory: 1536Mi}
+    limits: {cpu: "2", memory: 3Gi}
+
+agent-worker:
+  env:
+    - &noRetries {name: MESH_HTTP_RETRIES, value: "0"}
+    - {name: TASK_MODEL_HEADER, value: "x-call: task"}
+    - {name: TEST_MODEL_HEADER, value: "x-call: test"}
+  http: false
+  grace: 630
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {cpu: "2", memory: 4Gi}
+
+model-api:
+  grace: 450
+  env:
+    - *noRetries
+    - {name: INPUT_CHECK_HEADER, value: "x-call: input"}
+    - {name: TASK_INFERENCE_HEADER, value: "x-call: task"}
+    - {name: TEST_INFERENCE_HEADER, value: "x-call: test"}
+  resources: &small
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "2", memory: 2Gi}
+
+rag-service:
+  grace: 630
+  resources:
+    requests: {cpu: "2", memory: 4Gi}
+    limits: {cpu: "4", memory: 8Gi}
+
+sandbox:
+  resources:
+    requests: {cpu: "3", memory: 4Gi}
+    limits: {cpu: "4", memory: 8Gi}
+
+guardrails:
+  resources: *small
+
+job-scheduler:
+  http: false
+  resources:
+    requests: {cpu: "250m", memory: 512Mi}
+    limits: {cpu: "500m", memory: 1Gi}
+
+evaluator:
+  env:
+    - *noRetries
+  http: false
+  grace: 630
+  resources:
+    requests: {cpu: "500m", memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
+
+routes:
+  public:
+    - name: task
+      match:
+        - uri: &run {regex: '^/api/v1/agents/[^/]+/run$'}
+          method: {exact: POST}
+          queryParams: {response_mode: {exact: async}}
+      timeout: 1800ms
+    - name: chat
+      match:
+        - uri: *run
+          method: {exact: POST}
+          queryParams: {response_mode: {exact: sse}}
+      timeout: 295s
+    - name: read
+      match:
+        - uri: {exact: /tasks}
+          method: {exact: GET}
+        - uri: {regex: '^/api/v1/sessions/[^/]+/events$'}
+          method: {exact: GET}
+      timeout: 900ms
+    - name: command
+      match:
+        - uri: {regex: '^/api/v1/sessions/[^/]+/(hitl/[^/]+/resolve|inputs/[^/]+/cancel)$'}
+          method: {exact: POST}
+        - uri: {regex: '^/automations/[^/]+/events$'}
+          method: {exact: POST}
+        - uri: {regex: '^/bases/[^/]+/documents/[^/]+$'}
+          method: {exact: DELETE}
+      timeout: 1800ms
+    - name: settings
+      match:
+        - uri: {regex: '^/(bases|automations|agents)/[^/]+$'}
+          method: {exact: PUT}
+        - uri: &file {regex: '^/files/[^/]+$'}
+          method: {exact: DELETE}
+      timeout: 1400ms
+    - name: upload
+      match:
+        - uri: {regex: '^/bases/[^/]+/documents/[^/]+/versions/[^/]+$'}
+          method: {exact: PUT}
+        - uri: *file
+          method: {exact: PUT}
+      timeout: 15s
+    - name: download
+      match:
+        - uri: *file
+          method: {exact: GET}
+      timeout: 12s
+    - name: start
+      match:
+        - uri: {exact: /evaluations}
+          method: {exact: POST}
+      timeout: 5s
+    - name: report
+      match:
+        - uri: {regex: '^/evaluations/[^/]+$'}
+          method: {exact: GET}
+      timeout: 3500ms
+  assistant-api:
+    - name: example
+      match:
+        - uri: *run
+          queryParams: {is_test: {exact: "true"}, response_mode: {exact: sse}}
+      timeout: 80s
+  model-api:
+    - name: task
+      match:
+        - uri: &generate {exact: /v1/chat/completions}
+          headers: {x-call: {exact: task}}
+      timeout: 410s
+    - name: test
+      match:
+        - uri: *generate
+          headers: {x-call: {exact: test}}
+      timeout: 70s
+    - name: generate
+      match:
+        - uri: *generate
+      timeout: 110s
+  rag-service:
+    - name: search
+      match:
+        - uri: {regex: '^/api/v1/vector_stores/[^/]+/chunk-search$'}
+      timeout: 8s
+      retries: {attempts: 1, perTryTimeout: 3900ms, retryOn: 'connect-failure,reset,refused-stream,503,504', backoff: 200ms}
+    - name: index
+      match:
+        - uri: {exact: /index}
+      timeout: 440s
+    - name: purge
+      match:
+        - uri: {exact: /purges}
+      timeout: 80s
+  sandbox:
+    - name: execute
+      match:
+        - uri: {exact: /executions}
+      timeout: 25s
+  guardrails:
+    - name: tool
+      match:
+        - uri: {exact: /api/v1/pdp/check}
+      timeout: 550ms
+    - name: input
+      match:
+        - uri: &validate {exact: /api/v1/guardrails/validate}
+          headers: {x-call: {exact: input}}
+      timeout: 700ms
+      retries: {attempts: 1, perTryTimeout: 300ms, retryOn: 'connect-failure,reset,500,503,504', backoff: 50ms}
+    - name: output
+      match:
+        - uri: *validate
+      timeout: 350ms

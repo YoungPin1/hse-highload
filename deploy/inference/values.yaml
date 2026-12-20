@@ -1,0 +1,13 @@
+qwen4:
+  pool: h200
+  grace: 450
+  resources:
+    requests: {cpu: "32", memory: 128Gi, nvidia.com/gpu: 8}
+    limits: {cpu: "64", memory: 256Gi, nvidia.com/gpu: 8}
+
+rag-models:
+  pool: l40s
+  grace: 630
+  resources:
+    requests: {cpu: "16", memory: 64Gi, nvidia.com/gpu: 4}
+    limits: {cpu: "32", memory: 128Gi, nvidia.com/gpu: 4}

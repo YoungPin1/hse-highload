@@ -1,0 +1,17 @@
+nats:
+  fullnameOverride: nats
+  natsBox: {enabled: false}
+  reloader: {enabled: false}
+  podTemplate:
+    configChecksumAnnotation: true
+  config:
+    jetstream:
+      enabled: true
+      fileStore:
+        pvc:
+          storageClassName: csi-ceph-ssd-retain
+
+qdrant:
+  fullnameOverride: qdrant
+  persistence:
+    storageClassName: csi-ceph-ssd-retain
