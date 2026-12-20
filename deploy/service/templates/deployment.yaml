@@ -15,6 +15,7 @@ spec:
         app: {{ .Chart.Name }}
         sidecar.istio.io/inject: "true"
       annotations:
+        prometheus.istio.io/merge-metrics: "false"
         sidecar.istio.io/nativeSidecar: "true"
         sidecar.istio.io/proxyCPU: 100m
         sidecar.istio.io/proxyMemory: 128Mi
@@ -36,9 +37,15 @@ spec:
       containers:
         - name: {{ .Chart.Name }}
           image: registry.example.com/assistant/{{ .Chart.Name }}:1.0.0
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
+            - name: metrics
+              containerPort: 9090
           readinessProbe:
             httpGet:
               path: /readyz

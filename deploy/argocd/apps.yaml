@@ -1,0 +1,53 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata: {name: assistant, namespace: argocd}
+spec:
+  goTemplate: true
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements: [{env: dev}, {env: prod}]
+          - list:
+              elements:
+                - {cluster: app, ns: assistant, path: deploy/assistant}
+                - {cluster: app, ns: assistant, path: deploy/storage}
+                - {cluster: gpu, ns: assistant, path: deploy/inference}
+                - {cluster: app, ns: monitoring, path: monitoring/scrape}
+                - {cluster: gpu, ns: monitoring, path: monitoring/scrape}
+                - {cluster: app, ns: monitoring, path: monitoring/rules}
+  template:
+    metadata:
+      name: '{{ .env }}-{{ .cluster }}-{{ base .path }}'
+    spec:
+      project: '{{ .ns }}'
+      destination:
+        name: '{{ .env }}-{{ .cluster }}'
+        namespace: '{{ .ns }}'
+      source:
+        repoURL: https://github.com/YoungPin1/hse-highload.git
+        targetRevision: main
+        path: '{{ .path }}'
+  templatePatch: |
+    spec:
+      source:
+        {{ if eq .ns "assistant" }}
+        helm:
+          releaseName: '{{ base .path }}'
+          skipTests: true
+          valueFiles: ['values-{{ .env }}.yaml']
+        {{ else }}
+        directory: {}
+        {{ end }}
+      {{ if eq .env "dev" }}
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+      {{ else if eq .path "deploy/assistant" }}
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          name: assistant-api
+          jsonPointers: [/spec/replicas]
+      syncPolicy:
+        syncOptions: [RespectIgnoreDifferences=true]
+      {{ end }}

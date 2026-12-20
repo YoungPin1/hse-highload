@@ -1,0 +1,41 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: history
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: history-sli
+      interval: 5m
+      rules:
+        - record: history:errors:ratio30d
+          expr: |
+            (sum(increase(istio_requests_total{reporter="source",scenario="history",response_code!~"2..|400|401|403|404|422|429"}[30d])) or vector(0))
+            / sum(increase(istio_requests_total{reporter="source",scenario="history",response_code!~"400|401|403|404|422|429"}[30d]))
+        - record: history:slow:ratio30d
+          expr: |
+            1 - sum(increase(istio_request_duration_milliseconds_bucket{reporter="source",scenario="history",response_code=~"2..",le=~"1000([.]0)?"}[30d]))
+            / sum(increase(istio_request_duration_milliseconds_count{reporter="source",scenario="history",response_code=~"2.."}[30d]))
+    - name: history-alerts
+      rules:
+        - alert: HistoryErrors
+          expr: |
+            sum(rate(istio_requests_total{reporter="source",scenario="history",response_code!~"2..|400|401|403|404|422|429"}[1h]))
+            / sum(rate(istio_requests_total{reporter="source",scenario="history",response_code!~"400|401|403|404|422|429"}[1h])) > 14.4 * 0.001
+            and
+            sum(rate(istio_requests_total{reporter="source",scenario="history",response_code!~"2..|400|401|403|404|422|429"}[5m]))
+            / sum(rate(istio_requests_total{reporter="source",scenario="history",response_code!~"400|401|403|404|422|429"}[5m])) > 14.4 * 0.001
+          labels: {severity: page}
+          annotations:
+            summary: Ошибки при чтении истории чата превышают 1,44% за час и за 5 минут
+        - alert: HistorySlow
+          expr: |
+            1 - sum(rate(istio_request_duration_milliseconds_bucket{reporter="source",scenario="history",response_code=~"2..",le=~"1000([.]0)?"}[1h]))
+            / sum(rate(istio_request_duration_milliseconds_count{reporter="source",scenario="history",response_code=~"2.."}[1h])) > 14.4 * 0.01
+            and
+            1 - sum(rate(istio_request_duration_milliseconds_bucket{reporter="source",scenario="history",response_code=~"2..",le=~"1000([.]0)?"}[5m]))
+            / sum(rate(istio_request_duration_milliseconds_count{reporter="source",scenario="history",response_code=~"2.."}[5m])) > 14.4 * 0.01
+          labels: {severity: page}
+          annotations:
+            summary: Более 14,4% запросов истории чата занимают дольше секунды за час и за 5 минут

@@ -15,6 +15,9 @@ prometheusOperator:
 prometheus:
   enabled: true
   prometheusSpec:
+    retention: 31d
+    alertingEndpoints:
+      - {name: alertmanager, namespace: monitoring, port: http}
     resources:
       requests: {cpu: 1500m, memory: 6Gi}
     storageSpec:

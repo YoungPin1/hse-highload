@@ -1,3 +1,4 @@
+host: models.internal
 global:
   prod: true
 

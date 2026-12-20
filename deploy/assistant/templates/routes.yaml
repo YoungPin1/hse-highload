@@ -1,0 +1,27 @@
+{{- range $host, $routes := .Values.routes }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $host }}
+spec:
+  {{- if eq $host "public" }}
+  hosts: [{{ $.Values.host }}]
+  gateways: [public]
+  {{- else }}
+  hosts: [{{ $host }}]
+  {{- end }}
+  http:
+    {{- range $routes }}
+    - name: {{ .name }}
+      match:
+        {{- toYaml .match | nindent 8 }}
+      route:
+        - destination:
+            host: {{ if eq $host "public" }}assistant-api{{ else }}{{ $host }}{{ end }}
+            port: {number: 8080}
+      timeout: {{ .timeout }}
+      retries:
+        {{- toYaml (default (dict "attempts" 0) .retries) | nindent 8 }}
+    {{- end }}
+{{- end }}
